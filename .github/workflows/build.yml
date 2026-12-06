@@ -11,9 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Locate project dir
+      - name: Giai nen zip va tim project
         run: |
-          f=$(find . -maxdepth 3 -name settings.gradle | head -n1)
+          z=$(ls -t *.zip 2>/dev/null | head -n1)
+          if [ -n "$z" ]; then echo "Giai nen $z"; unzip -o -q "$z" -d src_unzipped; fi
+          f=$(find . -maxdepth 4 -name settings.gradle -not -path "./.git/*" | head -n1)
           if [ -z "$f" ]; then echo "Khong thay settings.gradle"; ls -la; exit 1; fi
           d=$(dirname "$f")
           echo "PROJECT_DIR=$d" >> "$GITHUB_ENV"
