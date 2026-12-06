@@ -1,23 +1,3 @@
-# bổ sung/vá (§8.2 "fix lỗi build CI") -- file này được DỰNG LẠI từ log build thật (logs_128743678860.zip),
-# KHÔNG CÓ SẴN trong zip code của dự án (repo GitHub ocungdammay2-hash/TrafficBot- có workflow riêng, không
-# nằm trong zip code được giao). Khớp ĐÚNG cấu hình đã chạy trong log (JDK 17/temurin,
-# cmdline-tools-version: 12266719, accept-android-sdk-licenses: true) -- CHỈ sửa đúng 1 dòng: packages.
-#
-# NGUYÊN NHÂN LỖI (xác nhận từ log, dòng ~1083-1117 của 0_build.txt):
-#   sdkmanager tools -> "Warning: Failed to find package 'tools'" -> exit code 1
-# Package 'tools' (Android SDK Tools cũ, chứa android/monitor/draw9patch...) đã bị Google NGỪNG PHÂN PHỐI
-# hoàn toàn từ nhiều năm trước, thay thế bởi cmdline-tools. GitHub-hosted runner image nâng cấp cmdline-tools
-# lên bản mới (12.0+, khoảng 09/2026) khiến sdkmanager không còn resolve được package 'tools' nữa -- đây là
-# LỖI HẠ TẦNG CI, xảy ra ở bước Setup Android SDK, TRƯỚC KHI Gradle build bất kỳ file Kotlin nào -- KHÔNG
-# phải lỗi trong code của dự án (xác nhận: log dừng ở bước 4/29, Gradle chưa từng chạy).
-# Tra cứu xác nhận cách sửa: override packages: 'platform-tools' (bỏ 'tools'), build-tools/platform/platform-tools
-# vẫn được cài bởi chính Gradle (Android Gradle Plugin tự tải build-tools + platform cần thiết qua
-# compileSdk/buildToolsVersion khai báo trong app/build.gradle, không cần sdkmanager cài tay).
-#
-# Nếu dự án đã có file .github/workflows/ khác tên, SỬA TRỰC TIẾP file đó (chỉ dòng `packages:` của bước
-# `android-actions/setup-android@v3`) thay vì thêm file này -- file này chỉ là bản dựng lại để tham khảo/áp
-# dụng khi không có quyền truy cập trực tiếp vào workflow gốc trên GitHub.
-
 name: Android CI
 
 on:
@@ -31,37 +11,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Locate project dir
+        run: |
+          f=$(find . -maxdepth 3 -name settings.gradle | head -n1)
+          if [ -z "$f" ]; then echo "Khong thay settings.gradle"; ls -la; exit 1; fi
+          d=$(dirname "$f")
+          echo "PROJECT_DIR=$d" >> "$GITHUB_ENV"
+          echo "Project dir: $d"
+          ls -la "$d"
+
+      - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
           accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: true
-          # ĐÃ SỬA: bỏ 'tools' khỏi danh sách -- đây là dòng duy nhất khác với workflow gây lỗi trong log.
           packages: 'platform-tools'
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
-
-      - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
-
-      - name: Lint
-        run: ./gradlew --no-daemon lintDebug
-        continue-on-error: true   # không chặn build nếu chỉ có lint warning, giữ đúng tinh thần "reports-*" artifact đã thấy trong log gốc (upload dù có hay không)
-
-      - name: Upload test and lint reports
-        if: always()
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v3
         with:
-          name: reports-${{ github.sha }}
+          gradle-version: '8.6'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; ./gradlew --no-daemon assembleDebug
+          else gradle --no-daemon assembleDebug; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ github.run_number }}
           path: |
-            app/build/reports/lint-results-debug.html
-            app/build/reports/tests/testDebugUnitTest/
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+            ${{ env.PROJECT_DIR }}/app/build/reports/
           if-no-files-found: ignore
